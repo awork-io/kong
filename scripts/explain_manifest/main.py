@@ -26,6 +26,8 @@ def parse_args():
     parser.add_argument(
         "--image", help="Docker image tag to compare")
     parser.add_argument(
+        "--no-pull", action="store_true", help="Use an already loaded Docker image without contacting the registry")
+    parser.add_argument(
         "--output", "-o", help="Path to output manifest, use - to write to stdout")
     parser.add_argument(
         "--suite", "-s", help="Expect suite name to test, defined in config.py")
@@ -60,13 +62,14 @@ def read_glob(path: str):
     with open(path, "r") as f:
         return f.read().splitlines()
 
-def gather_files(path: str, image: str):
+def gather_files(path: str, image: str, no_pull=False):
     if image:
         t = tempfile.TemporaryDirectory()
         atexit.register(t.cleanup)
 
-        code = os.system("docker pull {img} && docker create --name={name} {img} && docker export {name} | tar xf - -C {tmp} && docker rm -f {name}".format(
-            img=image, 
+        code = os.system("docker create --pull={pull} --name={name} {img} && docker export {name} | tar xf - -C {tmp} && docker rm -f {name}".format(
+            pull="never" if no_pull else "always",
+            img=image,
             name="explain_manifest_%d" % time.time(), 
             tmp=t.name
         ))
@@ -178,7 +181,7 @@ if __name__ == "__main__":
         raise Exception(
             "suite mode only works with archive files (deb, rpm, apk.tar.gz, etc.")
 
-    directory = gather_files(args.path, args.image)
+    directory = gather_files(args.path, args.image, args.no_pull)
 
     globs = read_glob(args.file_list)
 

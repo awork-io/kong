@@ -39,8 +39,8 @@ env:
 
   # only for PR
   GHA_CACHE: ${{ github.event_name == 'pull_request' }}
-  # PRs opened from fork and from dependabot don't have access to repo secrets
-  HAS_ACCESS_TO_GITHUB_TOKEN: ${{ github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]') }}
+  # Only upstream can publish to kong/kong-dev. Keep fork builds on the runner.
+  PUSH_IMAGES: ${{ github.repository == 'Kong/kong' && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')) }}
 
 
 jobs:
@@ -48,6 +48,7 @@ jobs:
     name: Metadata
     runs-on: ubuntu-24.04
     outputs:
+      push-images: ${{ env.PUSH_IMAGES }}
       kong-version: ${{ steps.build-info.outputs.kong-version }}
       prerelease-docker-repository: ${{ env.PRERELEASE_DOCKER_REPOSITORY }}
       docker-repository: ${{ steps.build-info.outputs.docker-repository }}
@@ -339,7 +340,7 @@ jobs:
         path: bazel-bin/pkg
 
     - name: Login to Docker Hub
-      if: ${{ env.HAS_ACCESS_TO_GITHUB_TOKEN == 'true' }}
+      if: ${{ env.PUSH_IMAGES == 'true' }}
       uses: docker/login-action@06fb636fac595d6fb4b28a5dfcb21a6f5091859c # v4.5.0
       with:
         username: ${{ env.DOCKER_ORGANIZATION }}
@@ -392,7 +393,8 @@ jobs:
       with:
         file: build/dockerfiles/${{ matrix.package }}.Dockerfile
         context: .
-        push: ${{ env.HAS_ACCESS_TO_GITHUB_TOKEN == 'true' }}
+        push: ${{ env.PUSH_IMAGES == 'true' }}
+        load: ${{ env.PUSH_IMAGES != 'true' && matrix.docker-platforms == '' }}
         tags: ${{ steps.meta.outputs.tags }}
         labels: ${{ steps.meta.outputs.labels }}
         platforms: ${{ steps.docker_platforms_arg.outputs.platforms }}
@@ -403,8 +405,20 @@ jobs:
           RPM_PLATFORM=${{ steps.docker_rpm_platform_arg.outputs.rpm_platform }}
           EE_PORTS=8002 8445 8003 8446 8004 8447
 
+    - name: Verify local image
+      if: env.PUSH_IMAGES != 'true' && matrix.docker-platforms == ''
+      working-directory: scripts/explain_manifest
+      env:
+        IMAGE: ${{ env.PRERELEASE_DOCKER_REPOSITORY }}:${{ needs.metadata.outputs.commit-sha }}-${{ matrix.label }}
+      run: |
+        expected=$(sed -n 's/^OPENSSL=//p' ../../.requirements)
+        docker run --rm --pull=never --entrypoint resty "$IMAGE" -e 'print(require("resty.openssl.version").version_text)' | grep -F "OpenSSL $expected "
+        python3 -m venv "$RUNNER_TEMP/manifest"
+        "$RUNNER_TEMP/manifest/bin/pip" install -r requirements.txt
+        sudo "$RUNNER_TEMP/manifest/bin/python" main.py --image "$IMAGE" --no-pull -f docker_image_filelist.txt -s docker-image
+
     - name: Comment on commit
-      if: github.event_name == 'push' && matrix.label == 'ubuntu'
+      if: env.PUSH_IMAGES == 'true' && github.event_name == 'push' && matrix.label == 'ubuntu'
       uses: peter-evans/commit-comment@f6d60c65d05bb59f750fa51ad3de1d443ba0eb52 # v4.0.0
       with:
         token: ${{ secrets.GITHUB_TOKEN }}
@@ -417,7 +431,7 @@ jobs:
     needs: [metadata, build-images]
     name: Verify Manifest - Image ${{ matrix.label }}
     runs-on: ubuntu-24.04
-    if: github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]')
+    if: needs.metadata.outputs.push-images == 'true'
 
     strategy:
       fail-fast: false
@@ -463,7 +477,7 @@ jobs:
       && vars.DISABLE_SCA_SCAN == 'false'
       && fromJSON(needs.metadata.outputs.matrix)['scan-vulnerabilities'] != ''
       && needs.build-images.result == 'success'
-      && (github.event_name != 'pull_request' || (github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'))
+      && needs.metadata.outputs.push-images == 'true'
     strategy:
       fail-fast: false
       matrix:
@@ -475,7 +489,6 @@ jobs:
       uses: regclient/actions/regctl-installer@f07124ffba4b0cbf96b2a666d481ed9d44b5e7e4
 
     - name: Login to Docker Hub
-      if: ${{ env.HAS_ACCESS_TO_GITHUB_TOKEN }}
       uses: docker/login-action@06fb636fac595d6fb4b28a5dfcb21a6f5091859c # v4.5.0
       with:
         username: ${{ env.DOCKER_ORGANIZATION }}
@@ -606,7 +619,7 @@ jobs:
     permissions:
       contents: read
       id-token: write # needed to obtain the Docker Hub OIDC token
-    if: fromJSON(needs.metadata.outputs.matrix)['release-images'] != ''
+    if: needs.metadata.outputs.push-images == 'true' && fromJSON(needs.metadata.outputs.matrix)['release-images'] != ''
 
     strategy:
       # limit to 3 jobs at a time
@@ -617,7 +630,6 @@ jobs:
 
     steps:
     - name: Login to Docker Hub
-      if: ${{ env.HAS_ACCESS_TO_GITHUB_TOKEN == 'true' }}
       uses: docker/login-action@06fb636fac595d6fb4b28a5dfcb21a6f5091859c # v4.5.0
       with:
         username: ${{ env.DOCKER_ORGANIZATION }}
@@ -659,7 +671,6 @@ jobs:
       uses: regclient/actions/regctl-installer@f07124ffba4b0cbf96b2a666d481ed9d44b5e7e4
 
     - name: Push Images
-      if: ${{ env.HAS_ACCESS_TO_GITHUB_TOKEN == 'true' }}
       env:
         TAGS: "${{ steps.meta.outputs.tags }}"
       run: |
