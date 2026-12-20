@@ -63,6 +63,9 @@ jobs:
           git fetch origin master -t
           if [ $(git tag -l "$major.$minor.0") ]; then
               echo "ref=$major.$minor.0" >> $GITHUB_OUTPUT
+          elif [ "$GITHUB_REPOSITORY" = "awork-io/kong" ] && [ "$major.$minor" = "3.8" ]; then
+              # The fork lacks the 3.8 release refs. Use Kong/kong's 3.8.0 commit for plugin compatibility tests.
+              echo "ref=c983384fb1aa96e0fe4774a31f7b363dcf185368" >> "$GITHUB_OUTPUT"
           else
               git fetch origin release/$major.$minor.x
               COMMIT_HASH=$(git merge-base origin/master origin/release/$major.$minor.x)
