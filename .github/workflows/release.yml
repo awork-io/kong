@@ -413,6 +413,17 @@ jobs:
       run: |
         expected=$(sed -n 's/^OPENSSL=//p' ../../.requirements)
         docker run --rm --pull=never --entrypoint resty "$IMAGE" -e 'print(require("resty.openssl.version").version_text)' | grep -F "OpenSSL $expected "
+        docker run --rm --pull=never --entrypoint resty "$IMAGE" -e '
+          local pkey = require "resty.openssl.pkey"
+          for _, algorithm in ipairs({ "ML-DSA-44", "ML-DSA-65" }) do
+            local key = assert(pkey.new({ type = algorithm }))
+            local pem = assert(key:to_PEM("public"))
+            local public = assert(pkey.new(pem))
+            local signature = assert(key:sign("test message"))
+            assert(public:verify(signature, "test message"))
+            assert(public:verify(signature, "changed message") == false)
+            print(algorithm .. " signature checks passed")
+          end'
         python3 -m venv "$RUNNER_TEMP/manifest"
         "$RUNNER_TEMP/manifest/bin/pip" install -r requirements.txt
         sudo "$RUNNER_TEMP/manifest/bin/python" main.py --image "$IMAGE" --no-pull -f docker_image_filelist.txt -s docker-image
