@@ -173,8 +173,10 @@ jobs:
     - name: Checkout Kong source code
       uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
-    - name: Swap git with https
-      run: git config --global url."https://github".insteadOf git://github
+    - name: Use HTTPS and the OpenLDAP GitHub mirror
+      run: |
+        git config --global url."https://github".insteadOf git://github
+        git config --global url."https://github.com/openldap/openldap.git".insteadOf https://git.openldap.org/openldap/openldap.git
 
     - name: Generate build cache key
       id: cache-key
