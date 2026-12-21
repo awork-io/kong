@@ -173,8 +173,10 @@ jobs:
     - name: Checkout Kong source code
       uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
-    - name: Swap git with https
-      run: git config --global url."https://github".insteadOf git://github
+    - name: Use HTTPS and the OpenLDAP GitHub mirror
+      run: |
+        git config --global url."https://github".insteadOf git://github
+        git config --global url."https://github.com/openldap/openldap.git".insteadOf https://git.openldap.org/openldap/openldap.git
 
     - name: Generate build cache key
       id: cache-key
@@ -413,6 +415,17 @@ jobs:
       run: |
         expected=$(sed -n 's/^OPENSSL=//p' ../../.requirements)
         docker run --rm --pull=never --entrypoint resty "$IMAGE" -e 'print(require("resty.openssl.version").version_text)' | grep -F "OpenSSL $expected "
+        docker run --rm --pull=never --entrypoint resty "$IMAGE" -e '
+          local pkey = require "resty.openssl.pkey"
+          for _, algorithm in ipairs({ "ML-DSA-44", "ML-DSA-65" }) do
+            local key = assert(pkey.new({ type = algorithm }))
+            local pem = assert(key:to_PEM("public"))
+            local public = assert(pkey.new(pem))
+            local signature = assert(key:sign("test message"))
+            assert(public:verify(signature, "test message"))
+            assert(public:verify(signature, "changed message") == false)
+            print(algorithm .. " signature checks passed")
+          end'
         python3 -m venv "$RUNNER_TEMP/manifest"
         "$RUNNER_TEMP/manifest/bin/pip" install -r requirements.txt
         sudo "$RUNNER_TEMP/manifest/bin/python" main.py --image "$IMAGE" --no-pull -f docker_image_filelist.txt -s docker-image
